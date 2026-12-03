@@ -30,7 +30,7 @@ LinkKit de Ableton y para distribuir por app stores
 ([`LICENSE-EXCEPTION.md`](LICENSE-EXCEPTION.md)).
 
 - **Android, iOS y Windows** usan la librería [Ableton Link](https://github.com/Ableton/link)
-  (GPLv2+), con una cabecera parcheada en `native/link_patch` (código de sesión).
+  (GPLv2+), sin modificar.
 - Para publicar en el App Store hace falta la licencia propietaria de Link
   (se pide a link-devs@ableton.com): la GPL de Link no es compatible con sus
   condiciones, y el permiso de `LICENSE-EXCEPTION.md` solo cubre nuestro código.

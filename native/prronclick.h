@@ -24,12 +24,17 @@ extern "C" {
 PC_API bool pc_init(void);
 PC_API void pc_shutdown(void);
 
-// Solo mode = Link disabled; leader/follower = Link enabled.
+// Solo mode and session codes = Link disabled; leader/follower without a
+// code = Link enabled. Disabled, playing starts 100 ms ahead, so a follower
+// told over the network still hears the first beat.
 PC_API void pc_set_link_enabled(bool enabled);
 PC_API int pc_num_peers(void);
-// UDP port Link finds its peers on (20808 is Link's own, shared with every
-// other Link app). Takes effect the next time Link is enabled.
-PC_API void pc_set_link_port(int port);
+
+// Session codes (Link disabled): the clock the timeline runs on, in micros,
+// and a follower's timeline set to the leader's: `beat` at `at_micros` (our
+// clock) at `bpm`, or stopped. Small differences (< 1 ms) are left alone.
+PC_API long long pc_clock_micros(void);
+PC_API void pc_follow(double bpm, double beat, long long at_micros, bool playing);
 
 PC_API void pc_set_playing(bool playing);
 PC_API bool pc_is_playing(void);

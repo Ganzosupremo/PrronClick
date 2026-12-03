@@ -51,7 +51,6 @@ class AppState extends ChangeNotifier {
   /// Hands the library's settings to the engine.
   void _applyLibrary() {
     engine.setExtraLatencyMs(library.extraLatencyMs);
-    engine.setLinkPort(sessionPort(library.sessionCode));
     _applyCountIn();
     _applyPractice();
     _applyClick();
@@ -649,8 +648,14 @@ class AppState extends ChangeNotifier {
 
   // ---- Sharing ----
 
+  /// With a session code we sync ourselves: Link would join every band.
+  bool get _ownSync => library.sessionCode.isNotEmpty;
+
+  /// Devices we are sharing the click with (Link's peers, or our channel's).
+  int get peers => _ownSync ? (_channel?.peers ?? 0) : engine.numPeers();
+
   Future<void> setShareMode(ShareMode mode) async {
-    engine.setLinkEnabled(mode != ShareMode.solo);
+    engine.setLinkEnabled(mode != ShareMode.solo && !_ownSync);
     shareMode = mode;
     leaderInfo = const ShowInfo();
     _followedSong = null;
@@ -668,12 +673,14 @@ class AppState extends ChangeNotifier {
         ShareMode.leader => await ShareChannel.leader(
           engine,
           port: sessionPort(library.sessionCode) + 1,
+          ownSync: _ownSync,
           info: () => showInfo,
           songs: _sharedSongs,
         ),
         ShareMode.follower => await ShareChannel.follower(
           engine,
           port: sessionPort(library.sessionCode) + 1,
+          ownSync: _ownSync,
           onInfo: (info) {
             if (info == leaderInfo) return;
             leaderInfo = info;
@@ -700,19 +707,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// Moves this device to the band with [code] (empty = standard Link).
-  /// Link opens its sockets when enabled, so sharing goes off and on again.
   Future<void> setSessionCode(String code) async {
     library.sessionCode = code.trim();
     store.save(library);
     notifyListeners();
-    final mode = shareMode;
-    engine.setLinkEnabled(false);
-    engine.setLinkPort(sessionPort(library.sessionCode));
-    if (mode == ShareMode.solo) return;
-    // Link closes the old sockets on its own thread: give it a moment, or
-    // off-then-on is seen as no change and it stays on the old port.
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    if (shareMode == mode) await setShareMode(mode);
+    if (shareMode != ShareMode.solo) await setShareMode(shareMode);
   }
 
   // ---- Practice tools and settings ----
@@ -876,9 +875,7 @@ class AppState extends ChangeNotifier {
   /// Returns how late we were and the correction actually applied (less if
   /// the setting hit its limit), or why it could not.
   Future<((double, double)?, CalibrationError?)> calibrate() async {
-    if (shareMode != ShareMode.follower ||
-        engine.numPeers() == 0 ||
-        !engine.isPlaying()) {
+    if (shareMode != ShareMode.follower || peers == 0 || !engine.isPlaying()) {
       return (null, CalibrationError.notFollowing);
     }
     if ((Platform.isAndroid || Platform.isIOS) &&

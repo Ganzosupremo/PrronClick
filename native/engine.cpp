@@ -330,7 +330,8 @@ void render(ma_device* device, void* output, const void*, ma_uint32 frames) {
           if (e.lastBeat < cue.beat && beat >= cue.beat) say(e, cfg, cue.slot, cue.slot2);
         }
       }
-      e.lastBeat = beat;
+      // A follower's correction may step back a little: don't click twice.
+      if (beat > e.lastBeat || e.lastBeat - beat > 0.05) e.lastBeat = beat;
     } else {
       e.lastBeat = -1.0;
       e.voiceSlot = 0;  // stopping cuts the voice off
@@ -432,14 +433,31 @@ void pc_set_link_enabled(bool enabled) {
   if (g) g->link.enable(enabled);
 }
 
-// pc::linkPort only exists in native/link_patch's copy of Link's header: if
-// this does not compile, that directory is not first in the include path.
-void pc_set_link_port(int port) {
-  pc::linkPort = static_cast<unsigned short>(std::clamp(port, 1024, 65535));
-}
-
 int pc_num_peers(void) {
   return g ? static_cast<int>(g->link.numPeers()) : 0;
+}
+
+long long pc_clock_micros(void) {
+  return g ? g->link.clock().micros().count() : 0;
+}
+
+void pc_follow(double bpm, double beat, long long at_micros, bool playing) {
+  if (!g) return;
+  auto state = g->link.captureAppSessionState();
+  if (!playing) {
+    if (!state.isPlaying()) return;
+    state.setIsPlaying(false, g->link.clock().micros());
+  } else {
+    bpm = std::clamp(bpm, 20.0, 300.0);
+    const microseconds at{at_micros};
+    const double offMicros = (state.beatAtTime(at, kQuantum) - beat) * 60e6 / bpm;
+    // Every correction is a jump in the click: only for a real difference.
+    if (state.isPlaying() && state.tempo() == bpm && std::fabs(offMicros) < 1000.0) return;
+    state.setTempo(bpm, at);
+    state.forceBeatAtTime(beat, at, kQuantum);
+    if (!state.isPlaying()) state.setIsPlaying(true, at);
+  }
+  g->link.commitAppSessionState(state);
 }
 
 void pc_set_playing(bool playing) {
@@ -450,8 +468,10 @@ void pc_set_playing(bool playing) {
 #if TARGET_OS_IPHONE
     refreshOutputLatency(*g);
 #endif
-    // Beat 0 lands on the next shared beat; the bar starts there.
-    state.setIsPlayingAndRequestBeatAtTime(true, now, 0.0, kQuantum);
+    // Beat 0 lands on the next shared beat; the bar starts there. Without
+    // Link, followers hear of the start over the network: start a bit ahead.
+    const auto start = g->link.isEnabled() ? now : now + microseconds(100000);
+    state.setIsPlayingAndRequestBeatAtTime(true, start, 0.0, kQuantum);
     std::lock_guard<std::mutex> lock(g->configMutex);
     g->config.rules.origin = 0.0;
     g->config.rules.muteUntil = 0.0;

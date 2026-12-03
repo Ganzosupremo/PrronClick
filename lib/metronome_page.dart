@@ -49,7 +49,7 @@ class _MetronomePageState extends State<MetronomePage>
       setState(() {
         tempo = e.tempo();
         playing = e.isPlaying();
-        peers = e.numPeers();
+        peers = state.peers;
         beat = e.beat();
         beatsPerBar = e.beatsPerBar();
         origin = e.barOrigin();

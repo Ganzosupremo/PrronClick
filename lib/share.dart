@@ -165,9 +165,9 @@ class ShowInfo {
 /// Link's own discovery port, shared with Ableton Live and every Link app.
 const standardLinkPort = 20808;
 
-/// The port a band with this session code meets on: Link's own without a
-/// code, else one of 500 even ports from 21000 (the odd one above each is
-/// for our bar broadcast). Case and outer spaces do not count.
+/// The band's base port: Link's own without a code, else one of 500 even
+/// ports from 21000. Our channel is the one above. Case and outer spaces do
+/// not count.
 int sessionPort(String code) {
   final c = code.trim().toLowerCase();
   if (c.isEmpty) return standardLinkPort;
@@ -178,11 +178,38 @@ int sessionPort(String code) {
   return 21000 + 2 * (hash % 500);
 }
 
+/// How far the leader's clock is ahead of ours, from ping round trips: the
+/// quickest recent one, whose two legs were most likely equally long.
+class ClockSync {
+  final _samples = <(int rtt, int offset)>[];
+
+  /// A ping sent at [sent], answered with the leader's [leader] clock and
+  /// received at [received] (micros, our clock).
+  void add(int sent, int leader, int received) {
+    final rtt = received - sent;
+    if (rtt < 0) return;
+    _samples.add((rtt, leader - (sent + received) ~/ 2));
+    // About 5 s of pings: short enough that the clocks do not drift apart.
+    if (_samples.length > 20) _samples.removeAt(0);
+  }
+
+  void clear() => _samples.clear();
+
+  /// Leader clock minus ours; null until a ping came back.
+  int? get offset => _samples.isEmpty
+      ? null
+      : _samples.reduce((a, b) => b.$1 < a.$1 ? b : a).$2;
+}
+
 /// Shares what Link does not: where bars start and when to start playing.
 ///
 /// Link keeps tempo and beat phase in sync, but each peer numbers beats
 /// differently (off by a whole number k). The leader broadcasts its beat and
 /// bar origin; each follower works out k and shifts the origin by it.
+///
+/// With a session code Link is off (it cannot keep bands apart): the
+/// follower times pings to learn the leader's clock and sets its own
+/// timeline from the leader's beat, tempo and the time it was taken.
 ///
 /// The leader also hands out its setlist with the songs' lyrics, too big for
 /// a datagram: each message names its version, and a follower that has not
@@ -192,11 +219,40 @@ class ShareChannel {
     this.engine,
     this.socket,
     this.port, {
+    required this.ownSync,
     this.info,
     this.onInfo,
     this.songs,
     this.onSongs,
   });
+
+  /// Session code: Link is off and the follower syncs to the leader itself.
+  final bool ownSync;
+
+  /// Follower: the leader's clock against ours.
+  final clock = ClockSync();
+  Timer? _pingTimer;
+  InternetAddress? _leader;
+  int _leaderPort = 0;
+  Stopwatch? _sinceLeader;
+
+  /// Leader: who pinged lately (address:port), and since when.
+  final _pingers = <String, Stopwatch>{};
+
+  /// Without Link: devices on the channel. For a leader, the followers
+  /// pinging it; for a follower, 1 while it hears and follows its leader.
+  int get peers {
+    if (_timer != null) {
+      _pingers.removeWhere((_, s) => s.elapsed > const Duration(seconds: 3));
+      return _pingers.length;
+    }
+    final heard = _sinceLeader?.elapsed;
+    return clock.offset != null &&
+            heard != null &&
+            heard < const Duration(seconds: 2)
+        ? 1
+        : 0;
+  }
 
   /// UDP port of the broadcast: the one above Link's (see [sessionPort]).
   final int port;
@@ -235,6 +291,7 @@ class ShareChannel {
   static Future<ShareChannel> leader(
     Engine engine, {
     required int port,
+    bool ownSync = false,
     ShowInfo Function()? info,
     String Function()? songs,
   }) async {
@@ -244,9 +301,14 @@ class ShareChannel {
       engine,
       socket,
       port,
+      ownSync: ownSync,
       info: info,
       songs: songs,
     );
+    socket.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      if (socket.receive() case final d?) channel._answerPing(d);
+    });
     if (songs != null) {
       try {
         channel._server = await ServerSocket.bind(
@@ -271,7 +333,7 @@ class ShareChannel {
     channel._timer = Timer.periodic(_poll, (_) {
       final e = channel.engine;
       final state =
-          '${e.isPlaying()} ${e.beatsPerBar()} ${e.barOrigin()} '
+          '${e.isPlaying()} ${e.tempo()} ${e.beatsPerBar()} ${e.barOrigin()} '
           '${e.pendingBeatsPerBar()} ${e.pendingOrigin()} ${e.muteUntil()} '
           '${e.countUntil()} '
           '${info?.call().toJson()}';
@@ -286,6 +348,7 @@ class ShareChannel {
   static Future<ShareChannel> follower(
     Engine engine, {
     required int port,
+    bool ownSync = false,
     void Function(ShowInfo)? onInfo,
     void Function(Object? json)? onSongs,
   }) async {
@@ -298,6 +361,7 @@ class ShareChannel {
       engine,
       socket,
       port,
+      ownSync: ownSync,
       onInfo: onInfo,
       onSongs: onSongs,
     );
@@ -305,14 +369,46 @@ class ShareChannel {
       if (event != RawSocketEvent.read) return;
       final datagram = socket.receive();
       if (datagram != null) {
-        channel.onMessage(datagram.data, from: datagram.address);
+        channel.onMessage(
+          datagram.data,
+          from: datagram.address,
+          fromPort: datagram.port,
+        );
       }
     });
+    if (ownSync) {
+      channel._pingTimer = Timer.periodic(
+        const Duration(milliseconds: 250),
+        (_) => channel._ping(),
+      );
+    }
     return channel;
+  }
+
+  void _ping() {
+    final to = _leader;
+    if (to == null) return;
+    final ping = {'v': 1, 'ping': engine.clockMicros()};
+    socket.send(utf8.encode(jsonEncode(ping)), to, _leaderPort);
+  }
+
+  /// Leader: answers a follower's ping with our clock.
+  void _answerPing(Datagram d) {
+    final Object? m;
+    try {
+      m = jsonDecode(utf8.decode(d.data));
+    } on FormatException {
+      return;
+    }
+    if (m is! Map || m['v'] != 1 || m['ping'] is! int) return;
+    final pong = {'v': 1, 'pong': m['ping'], 't': engine.clockMicros()};
+    socket.send(utf8.encode(jsonEncode(pong)), d.address, d.port);
+    _pingers['${d.address.address}:${d.port}'] = Stopwatch()..start();
   }
 
   void close() {
     _timer?.cancel();
+    _pingTimer?.cancel();
     socket.close();
     _server?.close();
   }
@@ -365,7 +461,9 @@ class ShareChannel {
     final next = engine.pendingBeatsPerBar();
     final message = {
       'v': 1,
+      'at': engine.clockMicros(), // when the beat below was taken
       'beat': engine.beat(),
+      'tempo': engine.tempo(),
       'playing': engine.isPlaying(),
       'bpb': engine.beatsPerBar(),
       'origin': engine.barOrigin(),
@@ -390,9 +488,10 @@ class ShareChannel {
     );
   }
 
-  /// Applies one leader message, sent from [from]. Anything malformed is
-  /// ignored: it comes from whoever is on the network.
-  void onMessage(List<int> bytes, {InternetAddress? from}) {
+  /// Applies one leader message, sent from [from]:[fromPort]. Anything
+  /// malformed is ignored: it comes from whoever is on the network.
+  void onMessage(List<int> bytes, {InternetAddress? from, int? fromPort}) {
+    final received = ownSync ? engine.clockMicros() : 0;
     final Object? m;
     try {
       m = jsonDecode(utf8.decode(bytes));
@@ -400,6 +499,16 @@ class ShareChannel {
       return;
     }
     if (m is! Map || m['v'] != 1) return;
+    if (m['pong'] case final int sent) {
+      if (m['t'] case final int leader) clock.add(sent, leader, received);
+      return;
+    }
+    if (from != null && fromPort != null) {
+      // Another leader's clock is another clock.
+      if (from != _leader) clock.clear();
+      _leader = from;
+      _leaderPort = fromPort;
+    }
     final beat = m['beat'], playing = m['playing'];
     final bpb = m['bpb'], origin = m['origin'];
     if (beat is! num || playing is! bool || bpb is! int || origin is! num) {
@@ -420,14 +529,20 @@ class ShareChannel {
       if (next['mute'] case final num n) nextMute = n;
       if (next['count'] case final num n) nextCount = n;
     }
-    // Without a Link connection our beats are unrelated to the leader's.
-    if (engine.numPeers() == 0) return;
-
-    // Starting re-numbers our beats, and so does the leader starting: old k
-    // values no longer apply.
-    if (playing && !engine.isPlaying()) {
-      engine.setPlaying(true);
-      _ks.clear();
+    if (ownSync) {
+      // Our timeline becomes the leader's: same beats, so k comes out 0.
+      final offset = clock.offset, at = m['at'], tempo = m['tempo'];
+      if (offset == null || at is! int || tempo is! num) return;
+      engine.follow(tempo.toDouble(), beat.toDouble(), at - offset, playing);
+      _sinceLeader = Stopwatch()..start();
+    } else {
+      // Without a Link connection our beats are unrelated to the leader's.
+      if (engine.numPeers() == 0) return;
+      // Starting re-numbers our beats: old k values no longer apply.
+      if (playing && !engine.isPlaying()) {
+        engine.setPlaying(true);
+        _ks.clear();
+      }
     }
     if (playing != _leaderPlaying) {
       _ks.clear();

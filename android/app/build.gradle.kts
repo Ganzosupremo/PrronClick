@@ -54,6 +54,10 @@ android {
     }
 
     buildTypes {
+        // Installs beside the Play Store app (other key) instead of replacing it.
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             // Without android/key.properties, fall back to debug keys so `flutter run --release` still works.
             signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release")

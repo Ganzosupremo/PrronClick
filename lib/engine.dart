@@ -17,9 +17,14 @@ class Engine {
           .lookupFunction<Void Function(Bool), void Function(bool)>(
             'pc_set_link_enabled',
           ),
-      setLinkPort = lib.lookupFunction<Void Function(Int), void Function(int)>(
-        'pc_set_link_port',
+      clockMicros = lib.lookupFunction<Int64 Function(), int Function()>(
+        'pc_clock_micros',
       ),
+      follow = lib
+          .lookupFunction<
+            Void Function(Double, Double, Int64, Bool),
+            void Function(double, double, int, bool)
+          >('pc_follow'),
       setAccents = lib
           .lookupFunction<
             Void Function(UnsignedInt, Int, Bool),
@@ -202,8 +207,11 @@ class Engine {
   final void Function(bool) setLinkEnabled;
   final int Function() numPeers;
 
-  /// The port Link finds peers on; applies the next time Link is enabled.
-  final void Function(int) setLinkPort;
+  /// Session codes (Link off): the timeline's clock in microseconds, and a
+  /// follower's timeline set to the leader's (see pc_follow).
+  final int Function() clockMicros;
+  final void Function(double bpm, double beat, int atMicros, bool playing)
+  follow;
 
   /// The song's accents, 2 bits a beat (see pc_set_accents); with [next],
   /// from the scheduled change on.

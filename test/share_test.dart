@@ -95,6 +95,24 @@ void main() {
     expect(azul, 21510); // must never change: old and new apps have to meet
   });
 
+  test('clock sync: the quickest round trip gives the offset', () {
+    final c = ClockSync();
+    expect(c.offset, isNull);
+    // Leader 5000 µs ahead. Slow pings return late, their middle is off.
+    c.add(1000, 6500, 2000); // 1000 µs round trip, both legs equal
+    c.add(3000, 8100, 9000); // 6000 µs, the way back took longer
+    expect(c.offset, 5000);
+    c.add(10000, 15000, 9000); // received before sent: nonsense, dropped
+    expect(c.offset, 5000);
+    // Old samples go: 20 later, only the newest count.
+    for (var i = 0; i < 20; i++) {
+      c.add(20000 + i, 27000 + i, 22000 + i); // 2000 µs, leader 6000 ahead
+    }
+    expect(c.offset, 6000);
+    c.clear();
+    expect(c.offset, isNull);
+  });
+
   test('no setlist, last song, and junk from the network', () {
     expect(ShowInfo.fromMessage(wire({'song': 'Uno'}), 0).setlist, isNull);
     final last = ShowInfo.fromMessage(
