@@ -34,7 +34,7 @@ Future<void> importSongs(BuildContext context, AppState state) async {
       final songs = bytes.length > _maxBytes
           ? const <Never>[]
           : parseChordPro(
-              decodeText(bytes),
+              lyricsToChordPro(decodeText(bytes)),
               fallbackName: _baseName(file.name),
             );
       songs.isEmpty ? skipped++ : count += state.importSongs(songs);

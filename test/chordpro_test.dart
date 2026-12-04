@@ -186,4 +186,27 @@ void main() {
     expect(mine.importSetlist({'songs': []}), isNull);
     expect(mine.importSetlist('hola'), isNull);
   });
+
+  test('plain lyrics with section names become ChordPro sections', () {
+    const plain =
+        'Intro:\nla la\n\nVerse 1\n[Am]lyrics del verso\n\n'
+        'Pre-Chorus\nsube\nCoro\nlyrics del coro\nSolo tú\n\nPuente\nfin';
+    expect(
+      lyricsToChordPro(plain),
+      '{start_of_intro: Intro}\nla la\n{end_of_intro}\n\n'
+      '{start_of_verse: Verse 1}\n[Am]lyrics del verso\n{end_of_verse}\n\n'
+      '{start_of_pre_chorus: Pre-Chorus}\nsube\n{end_of_pre_chorus}\n'
+      '{start_of_chorus: Coro}\nlyrics del coro\nSolo tú\n{end_of_chorus}\n\n'
+      '{start_of_bridge: Puente}\nfin\n{end_of_bridge}',
+    );
+    // Imported as a file: the sections stay in the song's lyrics.
+    final song = parseChordPro(lyricsToChordPro('Verso\nhola\n')).single;
+    expect(song.lyrics, '{start_of_verse: Verso}\nhola\n{end_of_verse}');
+  });
+
+  test('ChordPro and lyrics without headings are left as they were', () {
+    expect(lyricsToChordPro(bikina), bikina);
+    const noHeadings = 'Coro de ángeles\nsolo una línea\n';
+    expect(lyricsToChordPro(noHeadings), noHeadings);
+  });
 }

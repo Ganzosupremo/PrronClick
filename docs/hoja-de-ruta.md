@@ -94,6 +94,11 @@
    - Letra en formato ChordPro (`lib/chordpro.dart`): acordes `[Am]` en
      color dentro del verso, `{comment: ...}` resaltado, nombres de sección
      (`{soc}`, `{sov}`...); el resto de directivas se guarda pero no se ve.
+   - Letra en texto plano con secciones (una línea sola "Verse", "Coro 2",
+     "Pre-Chorus", "Puente"...) se guarda como ChordPro
+     (`{start_of_verse: Verse}` … `{end_of_verse}`), al importar un archivo
+     y al guardar la canción (`lyricsToChordPro`). Un texto que ya tiene
+     directivas se deja tal cual.
    - Compás con denominador (2, 4, 8, 16), elegido con dos ruedas
      (`lib/meter_picker.dart`). Es solo notación: el click suena una vez por
      pulso y el tempo cuenta esos pulsos (6/8 a 180 BPM = 180 corcheas por

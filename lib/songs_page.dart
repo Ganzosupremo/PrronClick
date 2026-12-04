@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'accent_circles.dart';
 import 'app_state.dart';
+import 'chordpro.dart';
 import 'l10n/app_localizations.dart';
 import 'meter_picker.dart';
 import 'song.dart';
@@ -310,7 +311,7 @@ class _SongEditorState extends State<SongEditor> {
       ..durationSeconds = parseDuration(duration.text)
       ..key = orNull(key.text)
       ..note = orNull(note.text)
-      ..lyrics = orNull(lyrics.text)
+      ..lyrics = orNull(lyricsToChordPro(lyrics.text))
       ..accents = accents
       ..sections = sections;
     Navigator.pop(context, song);

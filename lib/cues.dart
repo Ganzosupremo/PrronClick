@@ -118,6 +118,19 @@ const _sectionWords = [
   return null;
 }
 
+/// The section word [name] is as a whole, with or without a number ("Coro 2:"
+/// -> chorus), or null if it says anything more ("Coro de ángeles").
+String? sectionWord(String name) {
+  final words = fold(name)
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim()
+      .replaceFirst(RegExp(r' ?\d+$'), '');
+  for (final (file, keys) in _sectionWords) {
+    if (keys.contains(words)) return file;
+  }
+  return null;
+}
+
 /// Whether a section called [name] ends the song: an ending word anywhere
 /// in it ("Outro", "Coda", "Coro final").
 bool endsSong(String name) {

@@ -4,7 +4,53 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'cues.dart';
 import 'song.dart';
+
+// Section kinds a plain-text heading line may open (sectionWord's words);
+// others ("Solo", "Final") are too common as a lyric line on their own.
+const _headingKinds = {
+  'intro',
+  'verse',
+  'pre_chorus',
+  'chorus',
+  'bridge',
+  'outro',
+};
+
+/// Plain lyrics with section names on their own lines ("Verse", "Coro 2")
+/// as ChordPro: each section between {start_of_verse: Verse} and
+/// {end_of_verse}. Text that already has a directive comes back as it was.
+String lyricsToChordPro(String text) {
+  final lines = LineSplitter.split(text).toList();
+  if (lines.any(directive.hasMatch)) return text;
+  final out = <String>[];
+  String? open;
+  void close() {
+    if (open == null) return;
+    // Blank lines before the next heading go after the section's end.
+    var end = out.length;
+    while (end > 0 && out[end - 1].trim().isEmpty) {
+      end--;
+    }
+    out.insert(end, '{end_of_$open}');
+    open = null;
+  }
+
+  for (final line in lines) {
+    final kind = sectionWord(line);
+    if (line.trim().isEmpty || !_headingKinds.contains(kind)) {
+      out.add(line);
+      continue;
+    }
+    close();
+    open = kind;
+    out.add('{start_of_$kind: ${line.trim().replaceFirst(RegExp(r':$'), '')}}');
+  }
+  if (!out.any((l) => l.startsWith('{start_of_'))) return text; // no headings
+  close();
+  return out.join('\n');
+}
 
 /// A text file's bytes as a string: UTF-16 if it starts with that byte-order
 /// mark (Windows editors' "Unicode"), else UTF-8, else Latin-1 (older ones).

@@ -119,6 +119,8 @@ class _LyricsViewState extends State<LyricsView> {
         'start_of_chorus' || 'soc' => t.chorus,
         'start_of_verse' || 'sov' => t.verse,
         'start_of_bridge' || 'sob' => t.bridge,
+        // Other sections only show with a label: {start_of_intro: Intro}.
+        _ when directive.startsWith('start_of_') => '',
         _ => null,
       };
   static const _comments = {'comment', 'c', 'comment_italic', 'ci', 'cb'};
@@ -267,7 +269,8 @@ class _LyricsViewState extends State<LyricsView> {
         } else {
           blocks.last.add(note);
         }
-      } else if (_section(t, name) case final section?) {
+      } else if (_section(t, name) case final section?
+          when section.isNotEmpty || value.isNotEmpty) {
         final name = value.isEmpty ? section : value;
         heading(
           name,
